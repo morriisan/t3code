@@ -27,13 +27,42 @@ const decodeAttachment = decodeJsonResult(
   }),
 );
 
-const failure = (detail: string) =>
-  new SourceControlRepositoryError({ provider: definition.kind, operation: "uploadMedia", detail });
+const failure = (detail: string, cause?: unknown) =>
+  new SourceControlRepositoryError({
+    provider: definition.kind,
+    operation: "uploadMedia",
+    detail,
+    cause,
+  });
 
 const writeAccess =
   "Uploading attachments requires a GitHub account with write access to the repository.";
-const apiFailure = (error: GitHubApiError) =>
-  failure(error._tag === "GitHubApiNotFoundError" ? writeAccess : error.message);
+
+function apiFailure(cause: GitHubApiError) {
+  switch (cause._tag) {
+    case "GitHubApiNotFoundError":
+      return failure(
+        cause.operation === "getRepository"
+          ? "GitHub could not find the repository. Check its name and the selected account."
+          : "GitHub refused the attachment. Check that this credential supports uploads and has write access.",
+        cause,
+      );
+    case "GitHubApiResponseError":
+      return failure(`GitHub rejected the request (HTTP ${cause.status}).`, cause);
+    case "GitHubApiRateLimitError":
+    case "SourceControlRateLimitPausedError":
+      return failure("GitHub's rate limit was reached. Try again later.", cause);
+    case "GitHubApiRequestError":
+      return failure("Could not reach GitHub. Check the server's connection and retry.", cause);
+    case "GitHubHostDisabledError":
+      return failure("GitHub.com is disabled in Settings → Source control & issues.", cause);
+    default:
+      return failure(
+        "Could not authenticate with GitHub. Check the server's GitHub sign-in.",
+        cause,
+      );
+  }
+}
 
 // Keep the same file across the repository lookup and any auth retry, restarting at byte zero.
 const attachmentBytes = (file: FileSystem.File, size: bigint) =>
@@ -67,7 +96,8 @@ export const make = Effect.gen(function* () {
     if (!contentType) {
       return yield* failure("Choose a PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM file.");
     }
-    const unreadable = () => failure("Could not read the local attachment. Check the file path.");
+    const unreadable = (cause: unknown) =>
+      failure("Could not read the local attachment. Check the file path.", cause);
     const info = yield* fileSystem.lstat(path).pipe(Effect.mapError(unreadable));
     if (info.type !== "File" || info.size === 0n) {
       return yield* failure("Choose a non-empty regular file.");
@@ -106,6 +136,7 @@ export const make = Effect.gen(function* () {
         ) {
           return yield* failure(
             "GitHub did not return the requested repository. Check its current owner and name.",
+            Result.isFailure(repo) ? repo.failure : undefined,
           );
         }
         if (!repo.success.permissions?.push) return yield* failure(writeAccess);
@@ -122,6 +153,7 @@ export const make = Effect.gen(function* () {
         if (Result.isFailure(asset)) {
           return yield* failure(
             "GitHub accepted the file but did not return a valid attachment URL.",
+            asset.failure,
           );
         }
         const { url } = asset.success;

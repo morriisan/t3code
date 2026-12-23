@@ -36,7 +36,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
-import * as BuiltInDrivers from "../../../sourceControl/builtInDrivers.ts";
+import * as SourceControlMedia from "../../../sourceControl/SourceControlMedia.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
   PullRequestUrlInvalidError,
@@ -822,7 +822,7 @@ const UploadGitHubAttachmentTool = Tool.make("github_upload_attachment", {
   }),
   success: Schema.Struct({ url: Schema.String, markdown: Schema.String }),
   failure: PullRequestToolError,
-  dependencies: [...forgeDependencies, BuiltInDrivers.SourceControlDrivers],
+  dependencies: [...dependencies, SourceControlMedia.SourceControlMedia],
 })
   .annotate(Tool.Title, "Upload GitHub attachment")
   .annotate(Tool.Readonly, false)

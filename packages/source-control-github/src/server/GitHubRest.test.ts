@@ -152,6 +152,11 @@ describe("GitHubRest", () => {
           return;
         }
         if (request.url?.startsWith("/user-attachments/assets?")) {
+          if (request.url.includes("name=rejected.svg")) {
+            response.writeHead(422);
+            response.end(JSON.stringify({ message: "private response detail" }));
+            return;
+          }
           response.writeHead(201);
           response.end(JSON.stringify({ url: attachmentUrl }));
           return;
@@ -408,6 +413,18 @@ describe("GitHubRest", () => {
         });
         expect(requests.at(-1)?.path).toContain("content_type=video%2Fmp4");
         expect(requests.at(-1)?.body).toBe(videoBytes);
+        const rejected = NodePath.join(directory, "rejected.svg");
+        yield* Effect.promise(() => NodeFSP.writeFile(rejected, svg));
+        const rejection = yield* Effect.flip(
+          instance.uploadMedia!({ repository: "acme/web", path: rejected }),
+        );
+        expect(rejection.message).toContain("HTTP 422");
+        expect(rejection.message).not.toContain("private response detail");
+        expect(rejection.cause).toMatchObject({
+          _tag: "GitHubApiResponseError",
+          status: 422,
+          githubErrors: ["private response detail"],
+        });
         yield* Effect.promise(() => NodeFSP.unlink(socketPath));
         const error = yield* Effect.flip(
           rest.rest({ host: "github.com", operation: "user", path: "user" }),
