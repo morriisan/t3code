@@ -1550,6 +1550,30 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("refuses local GitHub uploads below Full access, including a managed limit", () =>
+      Effect.gen(function* () {
+        for (const options of [
+          { thread: { ...makeThread([]), runtimeMode: "auto-accept-edits" as const } },
+          {
+            managedPolicy: {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { maxRuntimeMode: "auto" as const },
+            },
+          },
+        ]) {
+          const harness = yield* makeHarness(options);
+          const error = yield* harness
+            .call("github_upload_attachment", {
+              repository: "acme/web",
+              path: "capture.png",
+            })
+            .pipe(Effect.flip);
+          expect(error.message).toContain("Full access");
+        }
+      }),
+    );
+
     describe("pull_request_create and the repository's push hooks", () => {
       const opened = (title: string) => ({
         status: "created" as const,

@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ThreadShell,
   type SourceControlFailureReason,
   SourceControlProviderError,
+  SourceControlProviderKind,
   type ThreadId,
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
@@ -47,6 +48,7 @@ import {
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
+import * as BuiltInDrivers from "../../../sourceControl/builtInDrivers.ts";
 import {
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
@@ -458,6 +460,7 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
   const git = yield* GitManager.GitManager;
+  const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1403,6 +1406,40 @@ const make = Effect.gen(function* () {
                 note: `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one, and follow nextCursor for more.`,
               }),
         };
+      }),
+    ),
+    github_upload_attachment: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(PullRequestForgeError, undefined, false);
+        if (
+          TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) !==
+          "permitted"
+        ) {
+          return yield* new PullRequestForgeError({
+            detail:
+              "Uploading a local file to GitHub requires a Full access thread outside plan mode.",
+          });
+        }
+        let file = input.path;
+        if (!path.isAbsolute(file)) {
+          const root =
+            thread.worktreePath ?? (yield* projectOf(thread, PullRequestForgeError))?.workspaceRoot;
+          if (!root) {
+            return yield* new PullRequestForgeError({
+              detail: "This thread has no workspace. Pass an absolute file path.",
+            });
+          }
+          file = path.resolve(root, file);
+        }
+        const upload = (yield* drivers.get(SourceControlProviderKind.make("github")))?.uploadMedia;
+        if (upload === undefined) {
+          return yield* new PullRequestForgeError({
+            detail: "GitHub uploads are unavailable on this server.",
+          });
+        }
+        return yield* upload({ repository: input.repository, path: file }).pipe(
+          Effect.mapError((error) => new PullRequestForgeError({ detail: error.detail })),
+        );
       }),
     ),
     pull_request_create: McpToolAccess.writesWithCapability((input) =>
